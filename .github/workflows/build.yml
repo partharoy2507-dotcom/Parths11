@@ -33,12 +33,24 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Find the Android project
+      # Works whether the project files are in the repo, or you uploaded the project ZIP itself.
+      - name: Find the Android project (or unzip it)
         shell: bash
         run: |
           set -euo pipefail
-          S="$(find . -type f -name settings.gradle.kts -not -path './.git/*' -print -quit)"
-          [ -n "$S" ] || { echo "::error::settings.gradle.kts not found"; exit 1; }
+          S="$(find . -type f -name settings.gradle.kts -not -path './.git/*' -print -quit || true)"
+          if [ -z "$S" ]; then
+            Z="$(find . -maxdepth 3 -type f -iname '*.zip' -not -path './.git/*' -print | sort | tail -n 1)"
+            if [ -z "$Z" ]; then
+              echo "::error::No project found. Upload the unzipped LockYourself files, or the ZIP, to the repo root."
+              exit 1
+            fi
+            echo "Extracting $Z"
+            mkdir -p "$RUNNER_TEMP/src"
+            unzip -q -o "$Z" -d "$RUNNER_TEMP/src"
+            S="$(find "$RUNNER_TEMP/src" -type f -name settings.gradle.kts -print -quit || true)"
+            [ -n "$S" ] || { echo "::error::The ZIP has no settings.gradle.kts"; exit 1; }
+          fi
           echo "PROJECT_DIR=$(cd "$(dirname "$S")" && pwd)" >> "$GITHUB_ENV"
 
       # The project signs debug builds with a fixed key. Create it if the repo does not contain it.
