@@ -1,0 +1,77 @@
+name: Build LockYourself APK
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # Works even if gradle/wrapper/gradle-wrapper.jar was not uploaded.
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Find the Android project
+        shell: bash
+        run: |
+          set -euo pipefail
+          S="$(find . -type f -name settings.gradle.kts -not -path './.git/*' -print -quit)"
+          [ -n "$S" ] || { echo "::error::settings.gradle.kts not found"; exit 1; }
+          echo "PROJECT_DIR=$(cd "$(dirname "$S")" && pwd)" >> "$GITHUB_ENV"
+
+      # The project signs debug builds with a fixed key. Create it if the repo does not contain it.
+      - name: Create signing key if missing
+        shell: bash
+        run: |
+          set -euo pipefail
+          K="$PROJECT_DIR/app/lockyourself.keystore"
+          if [ ! -f "$K" ]; then
+            keytool -genkeypair -keystore "$K" -storepass lockyourself -keypass lockyourself \
+              -alias lockyourself -keyalg RSA -keysize 2048 -validity 36500 \
+              -dname "CN=LockYourself"
+          fi
+
+      - name: Build debug APK
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+          gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Collect APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find "$PROJECT_DIR" -type f -path '*/build/outputs/apk/debug/*.apk' -print -quit)"
+          [ -n "$APK" ] || { echo "::error::No APK produced"; exit 1; }
+          mkdir -p apk-output
+          cp "$APK" apk-output/LockYourself-debug.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LockYourself-debug-APK
+          path: apk-output/LockYourself-debug.apk
+          if-no-files-found: error
+          retention-days: 14
